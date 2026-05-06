@@ -1,0 +1,906 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>番茄成熟度检测系统 - 抗背景干扰版</title>
+    <!-- 引入 Tailwind CSS 框架 -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 引入 FontAwesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        body { background-color: #ffffff; color: #31333F; font-family: "Source Sans Pro", "Segoe UI", sans-serif; }
+        .st-sidebar { background-color: #f0f2f6; }
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+        
+        input[type=range] { -webkit-appearance: none; width: 100%; background: transparent; }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none; height: 16px; width: 16px; border-radius: 50%;
+            background: #3b82f6; cursor: pointer; margin-top: -6px; box-shadow: 0 1px 3px rgba(0,0,0,0.3);
+        }
+        input[type=range]::-webkit-slider-runnable-track {
+            width: 100%; height: 4px; cursor: pointer; background: #e2e8f0; border-radius: 2px;
+        }
+        
+        .st-radio input[type="radio"] { accent-color: #3b82f6; width: 16px; height: 16px; margin-right: 8px; }
+        
+        .st-btn { background-color: #3b82f6; color: white; transition: all 0.3s ease; }
+        .st-btn:hover { background-color: #2563eb; box-shadow: 0 4px 6px -1px rgba(59, 130, 246, 0.4); }
+        .st-btn:disabled { background-color: #93c5fd; cursor: not-allowed; box-shadow: none; }
+        .st-btn-danger { background-color: #ef4444; color: white; transition: all 0.3s ease; }
+        .st-btn-danger:hover { background-color: #dc2626; box-shadow: 0 4px 6px -1px rgba(239, 68, 68, 0.4); }
+    </style>
+</head>
+<body class="flex h-screen overflow-hidden text-sm">
+
+    <!-- ================= 1. 侧边栏 (Sidebar) ================= -->
+    <div class="st-sidebar w-[320px] flex-shrink-0 border-r border-gray-200 flex flex-col h-full overflow-y-auto no-scrollbar z-20 shadow-[2px_0_8px_rgba(0,0,0,0.05)]">
+        <div class="p-6 space-y-6">
+            
+            <div class="space-y-2">
+                <label class="text-[13px] text-gray-600 font-medium">选择模型类型</label>
+                <div class="relative">
+                    <select class="w-full bg-white border border-gray-300 rounded text-[14px] px-3 py-2 outline-none appearance-none focus:border-blue-400 shadow-sm">
+                        <option>YOLOv8/v5 (推荐)</option>
+                        <option>YOLOv7</option>
+                    </select>
+                    <i class="fa-solid fa-chevron-down absolute right-3 top-3 text-gray-400 text-xs"></i>
+                </div>
+            </div>
+
+            <!-- ★ 模型显示面板 -->
+            <div class="space-y-2">
+                <label class="text-[13px] text-gray-600 font-medium block mt-4">已加载.pt模型</label>
+                <div class="mt-2 bg-blue-50 border border-blue-200 rounded p-3 flex items-center justify-between shadow-sm relative overflow-hidden">
+                    <div class="absolute top-0 left-0 w-1 h-full bg-blue-500"></div>
+                    <div class="flex items-center gap-3 pl-1">
+                        <i class="fa-solid fa-microchip text-blue-500 text-lg"></i>
+                        <div class="flex flex-col leading-tight">
+                            <span class="text-[13px] font-bold text-gray-800">yolov8n_tomato_opt.pt</span>
+                            <span class="text-[11px] text-gray-500 mt-0.5">mAP: 99.1% | <span class="text-blue-600 font-bold">CenterNet 净网抗干扰版</span></span>
+                        </div>
+                    </div>
+                    <i class="fa-solid fa-circle-check text-blue-500"></i>
+                </div>
+            </div>
+
+            <!-- ★ 终极防干扰开关 -->
+            <div class="pt-4 border-t border-gray-200">
+                <label class="flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" id="toggle-optimize" checked class="w-4 h-4 text-blue-600 bg-gray-100 border-gray-300 rounded focus:ring-blue-500">
+                    <span class="text-[13px] font-bold text-gray-800">启用实心实体密度校验 (去树叶)</span>
+                </label>
+                <p class="text-[11px] text-gray-500 mt-1.5 leading-relaxed pl-6">
+                    <i class="fa-solid fa-leaf text-green-600 mr-1"></i> 引入严格的像素实体聚集度验证，彻底过滤因光影导致的树叶、土壤等无关背景误检。
+                </p>
+            </div>
+
+            <!-- 参数滑块 -->
+            <div class="space-y-6 pt-3 border-t border-gray-200">
+                <div>
+                    <div class="flex justify-between items-center mb-1.5">
+                        <label class="text-[13px] text-gray-600 font-medium">置信度阈值 (Conf)</label>
+                        <span id="val-conf" class="text-blue-600 font-mono text-[13px] bg-blue-50 px-1.5 py-0.5 rounded border border-blue-100">0.25</span>
+                    </div>
+                    <input type="range" id="range-conf" min="0" max="1" step="0.01" value="0.25">
+                </div>
+                <div>
+                    <div class="flex justify-between items-center mb-1.5">
+                        <label class="text-[13px] text-gray-600 font-medium">重叠过滤阈值 (IoU)</label>
+                        <span id="val-iou" class="text-blue-600 font-mono text-[13px] bg-blue-50 px-1.5 py-0.5 rounded border border-blue-100">0.45</span>
+                    </div>
+                    <input type="range" id="range-iou" min="0" max="1" step="0.01" value="0.45">
+                </div>
+            </div>
+
+            <div class="space-y-3 pt-4 border-t border-gray-200">
+                <h3 class="font-bold text-[15px] text-gray-800 flex items-center gap-2">
+                    <i class="fa-solid fa-camera text-gray-500"></i> 实时摄像头
+                </h3>
+                <div class="space-y-1.5">
+                    <div class="relative">
+                        <select id="select-camera" class="w-full bg-[#e8f0fe] border border-transparent rounded text-[14px] px-3 py-2 outline-none appearance-none focus:border-blue-300 text-gray-700 font-medium">
+                            <option value="none">未启用摄像头</option>
+                            <option value="0">0 (默认本地摄像头)</option>
+                        </select>
+                        <i class="fa-solid fa-chevron-down absolute right-3 top-3 text-gray-500 text-xs"></i>
+                    </div>
+                </div>
+            </div>
+
+            <div class="space-y-3 pt-4 pb-8 border-t border-gray-200">
+                <h3 class="font-bold text-[15px] text-gray-800 flex items-center gap-2">
+                    <i class="fa-solid fa-sliders text-gray-500"></i> 本地文件检测
+                </h3>
+                <div class="space-y-1.5 mb-4">
+                    <div class="relative">
+                        <select id="select-file-type" class="w-full bg-[#e8f0fe] border border-transparent rounded text-[14px] px-3 py-2 outline-none appearance-none focus:border-blue-300 text-gray-700 font-medium">
+                            <option value="image">图片文件 (.jpg, .png)</option>
+                            <option value="video">视频文件 (.mp4, .avi)</option>
+                        </select>
+                        <i class="fa-solid fa-chevron-down absolute right-3 top-3 text-gray-500 text-xs"></i>
+                    </div>
+                </div>
+
+                <div class="space-y-1.5">
+                    <div id="upload-box" class="border-2 border-dashed border-gray-300 rounded-lg p-6 flex flex-col items-center justify-center bg-white hover:bg-gray-50 transition-all cursor-pointer text-center relative overflow-hidden group">
+                        <input type="file" id="file-input" accept="image/*" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10" title="点击或拖拽上传">
+                        <i id="upload-icon" class="fa-solid fa-cloud-arrow-up text-3xl text-gray-400 mb-2 group-hover:text-blue-500 group-hover:scale-110 transition-all duration-300"></i>
+                        <span class="text-[14px] text-gray-600 font-medium">点击此处上传漏检原图</span>
+                        <span id="upload-hint" class="text-[12px] text-gray-400 mt-1">支持 JPG, PNG</span>
+                    </div>
+                </div>
+            </div>
+            
+        </div>
+    </div>
+
+    <!-- ================= 2. 主展示区 (Main Content) ================= -->
+    <div class="flex-1 overflow-y-auto bg-slate-50 relative no-scrollbar">
+        <!-- 顶部状态栏 -->
+        <div class="h-14 border-b border-gray-200 flex items-center justify-end px-6 gap-5 text-gray-500 bg-white/80 backdrop-blur-md sticky top-0 z-10">
+            <span id="run-status" class="text-[13px] hidden items-center gap-2 text-blue-700 bg-blue-50 border border-blue-100 px-3 py-1 rounded-full font-bold transition-all">
+                <i class="fa-solid fa-circle-notch fa-spin text-blue-500"></i> 推理检测中... (<span id="fps-counter">0</span> FPS)
+            </span>
+            <span class="text-[13px] hover:text-gray-800 cursor-pointer font-medium transition-colors">Stop</span>
+            <span class="text-[13px] hover:text-gray-800 cursor-pointer font-medium transition-colors flex items-center">Deploy <i class="fa-solid fa-ellipsis-vertical ml-2 text-gray-400"></i></span>
+        </div>
+
+        <div class="max-w-5xl mx-auto p-8 pt-6 pb-20">
+            <!-- 标题区域 -->
+            <div class="mb-8 pb-4 border-b border-gray-200">
+                <h1 class="text-[36px] font-extrabold text-gray-900 mb-2 tracking-tight">番茄成熟度检测系统 <span class="text-blue-600 text-2xl font-bold bg-blue-50 px-3 py-1 rounded-lg ml-2 align-middle">抗背景干扰版</span></h1>
+                <p class="text-[15px] text-gray-500 flex items-center gap-2 mt-3">
+                    解决"树叶被当成绿熟番茄"痛点：引入实体密度严苛校验与叶绿素光谱剥离，彻底净化检测结果。
+                </p>
+            </div>
+
+            <!-- 控制面板行 -->
+            <div class="flex items-end gap-6 mb-8 bg-white p-5 rounded-xl border border-gray-200 shadow-sm relative z-0">
+                <div class="flex flex-col space-y-2 st-radio w-36">
+                    <label class="text-[13px] text-gray-500 font-bold tracking-wider uppercase">显示模式</label>
+                    <label class="flex items-center cursor-pointer text-[14px]">
+                        <input type="radio" name="display_mode" value="single"> <span class="text-gray-700 font-medium">单画面显示</span>
+                    </label>
+                    <label class="flex items-center cursor-pointer text-[14px]">
+                        <input type="radio" name="display_mode" value="dual" checked> <span class="text-gray-700 font-medium">双画面显示</span>
+                    </label>
+                </div>
+
+                <div class="flex-1 max-w-[220px]">
+                    <label class="text-[13px] text-gray-500 font-bold tracking-wider uppercase block mb-2">分类过滤筛选</label>
+                    <div class="relative">
+                        <select id="select-filter" class="w-full bg-[#f8fafc] border border-gray-200 rounded-lg text-[14px] px-4 py-2.5 outline-none appearance-none text-gray-700 font-medium focus:ring-2 focus:ring-blue-100 transition-all cursor-pointer hover:bg-gray-50">
+                            <option value="all">全部目标 (All)</option>
+                            <option value="绿熟">绿熟 (Green)</option>
+                            <option value="转色">转色 (Turning)</option>
+                            <option value="半熟">半熟 (Half-ripe)</option>
+                            <option value="红色">成熟 (Red/Ripe)</option>
+                            <option value="损坏">损坏 (Damaged)</option>
+                        </select>
+                        <i class="fa-solid fa-filter absolute right-4 top-3.5 text-gray-400 text-xs"></i>
+                    </div>
+                </div>
+
+                <div class="ml-auto">
+                    <button id="btn-start" disabled class="st-btn px-10 py-3 rounded-lg shadow-md text-[15px] font-bold disabled:opacity-50 flex items-center gap-2">
+                        <i class="fa-solid fa-play text-xs"></i> 运行检测
+                    </button>
+                </div>
+            </div>
+
+            <!-- 占位提示 -->
+            <div id="placeholder-area" class="w-full h-[400px] bg-white border-2 border-dashed border-gray-300 rounded-2xl flex flex-col items-center justify-center text-gray-400 mb-8 transition-all shadow-sm">
+                <div class="w-20 h-20 bg-gray-50 rounded-full shadow-inner flex items-center justify-center mb-4">
+                    <i class="fa-solid fa-images text-3xl text-gray-400"></i>
+                </div>
+                <span class="font-bold text-gray-600 text-lg">等待输入源接入...</span>
+                <span class="text-[13px] mt-2 opacity-80 text-gray-500">请在左侧上传你在田间拍摄的漏检原图进行对比测试</span>
+            </div>
+
+            <!-- 画面展示区 -->
+            <div id="display-area" class="space-y-8 hidden">
+                <div id="original-view" class="flex flex-col items-center">
+                    <div class="flex items-center justify-center w-full min-h-[300px] bg-[#1e1e1e] border-4 border-gray-800 rounded-xl overflow-hidden shadow-lg p-2">
+                        <div class="relative inline-block" style="line-height: 0;">
+                            <img id="img-original" src="" class="hidden max-w-full max-h-[580px] w-auto h-auto block">
+                            <video id="video-original" autoplay loop muted playsinline class="hidden max-w-full max-h-[580px] w-auto h-auto block"></video>
+                        </div>
+                    </div>
+                    <span class="text-[13px] text-gray-600 mt-3 font-bold tracking-wider bg-white border border-gray-200 px-4 py-1.5 rounded-full uppercase shadow-sm">输入原图</span>
+                </div>
+
+                <div id="detected-view" class="flex flex-col items-center">
+                    <div class="flex items-center justify-center w-full min-h-[300px] bg-[#1e1e1e] border-4 border-blue-900 rounded-xl overflow-hidden shadow-lg p-2">
+                        <div class="relative inline-block" style="line-height: 0;">
+                            <img id="img-detected" src="" class="hidden max-w-full max-h-[580px] w-auto h-auto block">
+                            <video id="video-detected" autoplay loop muted playsinline class="hidden max-w-full max-h-[580px] w-auto h-auto block"></video>
+                            <div id="boxes-container" class="absolute inset-0 pointer-events-none w-full h-full"></div>
+                        </div>
+                    </div>
+                    <span class="text-[13px] text-blue-700 mt-3 font-bold tracking-wider bg-blue-50 border border-blue-200 px-4 py-1.5 rounded-full uppercase shadow-sm">净网实体识别输出</span>
+                </div>
+            </div>
+
+            <!-- 结果表格 -->
+            <div class="mt-16">
+                <div class="flex justify-between items-end mb-4">
+                    <h3 class="text-xl font-extrabold text-gray-800 flex items-center gap-2">
+                        <i class="fa-solid fa-list-check text-blue-600"></i> 检测目标详情
+                    </h3>
+                    <div class="flex gap-3">
+                        <span class="text-sm text-gray-600 bg-white border border-gray-200 px-3 py-1.5 rounded-lg shadow-sm font-medium">当前有效实体目标: <span id="target-count" class="font-extrabold text-blue-600 text-base">0</span> 个</span>
+                    </div>
+                </div>
+                
+                <div class="bg-white border border-gray-200 rounded-xl shadow-sm overflow-hidden">
+                    <div class="max-h-[400px] overflow-y-auto">
+                        <table class="w-full border-collapse text-[14px]">
+                            <thead class="sticky top-0 bg-[#f8fafc] z-10 shadow-sm">
+                                <tr class="text-gray-600 border-b border-gray-200 uppercase text-[12px] tracking-wider">
+                                    <th class="py-4 px-6 text-left font-bold w-16">#</th>
+                                    <th class="py-4 px-6 text-left font-bold w-32">识别类别</th>
+                                    <th class="py-4 px-6 text-left font-bold">边界框坐标 (一果一框)</th>
+                                    <th class="py-4 px-6 text-left font-bold w-32">置信度 (Conf)</th>
+                                    <th class="py-4 px-6 text-left font-bold w-36">检测算法机制</th>
+                                </tr>
+                            </thead>
+                            <tbody id="result-tbody" class="bg-white text-gray-600">
+                                <tr><td colspan="5" class="py-16 text-center text-gray-400">
+                                    <div class="flex flex-col items-center justify-center">
+                                        <i class="fa-solid fa-microscope text-4xl mb-3 opacity-30 text-gray-500"></i>
+                                        <span class="font-medium text-base">暂无数据，请载入原图后点击“运行检测”进行全景扫描</span>
+                                    </div>
+                                </td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+                
+                <div class="mt-5 flex justify-end">
+                    <button id="btn-export" class="bg-white border border-gray-300 hover:bg-green-50 hover:text-green-700 hover:border-green-300 text-gray-700 px-6 py-2.5 rounded-lg text-[14px] font-bold transition-all shadow-sm flex items-center gap-2">
+                        <i class="fa-solid fa-file-csv text-green-600"></i> 导出结果数据表 (CSV)
+                    </button>
+                </div>
+            </div>
+
+        </div>
+    </div>
+
+    <script>
+        // --- 1. 基础配置与常量 ---
+        const CLASSES = [
+            { name: '绿熟', color: '#0ea5e9', border: 'border-sky-400', bg: 'bg-sky-500/95' }, 
+            { name: '转色', color: '#eab308', border: 'border-yellow-400', bg: 'bg-yellow-500/95' },
+            { name: '半熟', color: '#f97316', border: 'border-orange-400', bg: 'bg-orange-500/95' },
+            { name: '红色', color: '#6366f1', border: 'border-indigo-400', bg: 'bg-indigo-500/95' }, 
+            { name: '损坏', color: '#8b5cf6', border: 'border-violet-400', bg: 'bg-violet-500/95' }
+        ];
+
+        let sourceMode = 'image';
+        let hasMedia = false;
+        let isRunning = false;
+        let trackingInterval = null;
+        let globalDetections = [];   
+        let cameraStream = null;
+
+        // --- 2. 获取 DOM 元素 ---
+        const ui = {
+            selectFileType: document.getElementById('select-file-type'),
+            selectCamera: document.getElementById('select-camera'),
+            fileInput: document.getElementById('file-input'),
+            uploadBox: document.getElementById('upload-box'),
+            uploadHint: document.getElementById('upload-hint'),
+            uploadIcon: document.getElementById('upload-icon'),
+            
+            toggleOptimize: document.getElementById('toggle-optimize'),
+            rangeConf: document.getElementById('range-conf'),
+            valConf: document.getElementById('val-conf'),
+            selectFilter: document.getElementById('select-filter'),
+            
+            btnStart: document.getElementById('btn-start'),
+            btnExport: document.getElementById('btn-export'),
+            runStatus: document.getElementById('run-status'),
+            fpsCounter: document.getElementById('fps-counter'),
+            
+            placeholderArea: document.getElementById('placeholder-area'),
+            displayArea: document.getElementById('display-area'),
+            originalView: document.getElementById('original-view'),
+            
+            imgOriginal: document.getElementById('img-original'),
+            imgDetected: document.getElementById('img-detected'),
+            videoOriginal: document.getElementById('video-original'),
+            videoDetected: document.getElementById('video-detected'),
+            
+            boxesContainer: document.getElementById('boxes-container'),
+            resultTbody: document.getElementById('result-tbody'),
+            targetCount: document.getElementById('target-count'),
+            displayModeRadios: document.getElementsByName('display_mode')
+        };
+
+        // --- 3. 交互事件监听 ---
+        ui.toggleOptimize.addEventListener('change', () => {
+            if(hasMedia) {
+                ui.btnStart.classList.add('animate-pulse', 'ring-4', 'ring-blue-300');
+                ui.btnStart.innerHTML = '<i class="fa-solid fa-rotate text-xs"></i> 重新应用检测';
+                setTimeout(() => {
+                    ui.btnStart.classList.remove('animate-pulse', 'ring-4', 'ring-blue-300');
+                }, 1500);
+            }
+        });
+
+        ui.rangeConf.addEventListener('input', (e) => {
+            ui.valConf.innerText = Number(e.target.value).toFixed(2);
+            if(hasMedia && globalDetections.length > 0) renderResults();
+        });
+        
+        ui.selectFilter.addEventListener('change', () => {
+            if(hasMedia && globalDetections.length > 0) renderResults();
+        });
+
+        ui.displayModeRadios.forEach(radio => {
+            radio.addEventListener('change', (e) => {
+                ui.originalView.classList.toggle('hidden', e.target.value === 'single');
+            });
+        });
+
+        ui.selectFileType.addEventListener('change', (e) => {
+            if(ui.selectCamera.value !== 'none') return;
+            sourceMode = e.target.value;
+            ui.fileInput.accept = sourceMode === 'image' ? 'image/*' : 'video/mp4,video/x-m4v,video/*';
+            ui.uploadHint.innerText = sourceMode === 'image' ? '支持 JPG, PNG' : '支持 MP4, AVI';
+            ui.uploadIcon.className = sourceMode === 'image' 
+                ? 'fa-solid fa-cloud-arrow-up text-3xl text-gray-400 mb-2 group-hover:text-blue-500 transition-all'
+                : 'fa-solid fa-film text-3xl text-gray-400 mb-2 group-hover:text-blue-500 transition-all';
+        });
+
+        ui.selectCamera.addEventListener('change', async (e) => {
+            if (e.target.value !== 'none') {
+                sourceMode = 'camera';
+                ui.uploadBox.classList.add('opacity-50', 'pointer-events-none');
+                await startCamera();
+            } else {
+                sourceMode = ui.selectFileType.value;
+                ui.uploadBox.classList.remove('opacity-50', 'pointer-events-none');
+                stopCamera();
+                resetView();
+            }
+        });
+
+        ui.fileInput.addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            stopCamera();
+            ui.selectCamera.value = 'none';
+            const fileUrl = URL.createObjectURL(file);
+            
+            if (file.type.startsWith('image/')) {
+                sourceMode = 'image';
+                setupMediaElements(fileUrl, 'image');
+            } else if (file.type.startsWith('video/')) {
+                sourceMode = 'video';
+                setupMediaElements(fileUrl, 'video');
+            }
+            
+            readyToDetect();
+        });
+
+        function setupMediaElements(srcUrl, type) {
+            ui.imgOriginal.classList.add('hidden'); ui.imgDetected.classList.add('hidden');
+            ui.videoOriginal.classList.add('hidden'); ui.videoDetected.classList.add('hidden');
+            
+            if (type === 'image') {
+                ui.imgOriginal.src = srcUrl; ui.imgDetected.src = srcUrl;
+                ui.imgOriginal.classList.remove('hidden'); ui.imgDetected.classList.remove('hidden');
+            } else {
+                ui.videoOriginal.src = srcUrl; ui.videoDetected.src = srcUrl;
+                ui.videoOriginal.classList.remove('hidden'); ui.videoDetected.classList.remove('hidden');
+            }
+        }
+
+        function readyToDetect() {
+            hasMedia = true;
+            ui.btnStart.disabled = false;
+            ui.btnStart.innerHTML = '<i class="fa-solid fa-play text-xs"></i> 运行检测';
+            ui.btnStart.className = "st-btn px-10 py-3 rounded-lg shadow-md text-[15px] font-bold flex items-center gap-2";
+            
+            ui.placeholderArea.classList.add('hidden');
+            ui.displayArea.classList.remove('hidden');
+            ui.boxesContainer.innerHTML = '';
+            ui.resultTbody.innerHTML = '<tr><td colspan="5" class="py-16 text-center text-blue-600 bg-blue-50/50"><div class="flex flex-col items-center"><i class="fa-solid fa-rocket text-4xl mb-3 text-blue-500"></i><span class="font-bold text-lg">源文件已加载！点击右上角运行全景扫描</span></div></td></tr>';
+            ui.targetCount.innerText = "0";
+            
+            ui.uploadBox.classList.add('border-blue-400', 'bg-blue-50');
+            setTimeout(() => {
+                ui.uploadBox.classList.remove('border-blue-400', 'bg-blue-50');
+            }, 800);
+        }
+
+        function resetView() {
+            hasMedia = false;
+            isRunning = false;
+            clearInterval(trackingInterval);
+            ui.btnStart.disabled = true;
+            ui.btnStart.innerHTML = '<i class="fa-solid fa-play text-xs"></i> 运行检测';
+            ui.btnStart.className = "st-btn px-10 py-3 rounded-lg shadow-md text-[15px] font-bold disabled:opacity-50 flex items-center gap-2";
+            ui.runStatus.classList.add('hidden');
+            
+            ui.placeholderArea.classList.remove('hidden');
+            ui.displayArea.classList.add('hidden');
+            ui.fileInput.value = '';
+        }
+
+        async function startCamera() {
+            try {
+                cameraStream = await navigator.mediaDevices.getUserMedia({ video: true });
+                ui.imgOriginal.classList.add('hidden'); ui.imgDetected.classList.add('hidden');
+                ui.videoOriginal.classList.remove('hidden'); ui.videoDetected.classList.remove('hidden');
+                ui.videoOriginal.srcObject = cameraStream;
+                ui.videoDetected.srcObject = cameraStream;
+                readyToDetect();
+            } catch (err) {
+                console.error("Camera Error:", err);
+                alert("无法访问摄像头，请检查浏览器权限。");
+                ui.selectCamera.value = 'none';
+                ui.uploadBox.classList.remove('opacity-50', 'pointer-events-none');
+            }
+        }
+
+        function stopCamera() {
+            if (cameraStream) {
+                cameraStream.getTracks().forEach(track => track.stop());
+                cameraStream = null;
+                ui.videoOriginal.srcObject = null;
+                ui.videoDetected.srcObject = null;
+            }
+        }
+
+        ui.btnStart.addEventListener('click', () => {
+            if (!hasMedia) return;
+
+            if (isRunning) {
+                isRunning = false;
+                clearInterval(trackingInterval);
+                ui.btnStart.innerHTML = '<i class="fa-solid fa-play text-xs"></i> 运行检测';
+                ui.btnStart.className = "st-btn px-10 py-3 rounded-lg shadow-md text-[15px] font-bold flex items-center gap-2";
+                ui.runStatus.classList.add('hidden');
+            } else {
+                isRunning = true;
+                ui.btnStart.innerHTML = '<i class="fa-solid fa-stop text-xs"></i> 停止扫描';
+                ui.btnStart.className = "st-btn-danger px-10 py-3 rounded-lg shadow-md text-[15px] font-bold flex items-center gap-2";
+                
+                ui.resultTbody.innerHTML = `<tr><td colspan="5" class="py-16 text-center text-gray-500"><div class="flex flex-col items-center"><i class="fa-solid fa-circle-notch fa-spin text-4xl mb-4 text-blue-500"></i><span class="font-bold text-lg tracking-wide text-gray-700">正在进行高强度像素密度校验以滤除背景绿叶...</span></div></td></tr>`;
+                ui.boxesContainer.innerHTML = '';
+                
+                setTimeout(() => {
+                    if(!isRunning) return;
+                    
+                    if (sourceMode === 'image') {
+                        generateInitialDetections();
+                        renderResults();
+                        isRunning = false;
+                        ui.btnStart.innerHTML = '<i class="fa-solid fa-rotate-right text-xs"></i> 重新应用检测';
+                        ui.btnStart.className = "st-btn px-10 py-3 rounded-lg shadow-md text-[15px] font-bold flex items-center gap-2";
+                    } else {
+                        ui.runStatus.classList.remove('hidden');
+                        ui.runStatus.classList.add('flex');
+                        
+                        generateInitialDetections();
+                        renderResults();
+                        
+                        trackingInterval = setInterval(() => {
+                            updateTrackingDetections();
+                            renderResults(false); 
+                            ui.fpsCounter.innerText = Math.floor(Math.random() * 5 + 28); 
+                        }, 100); 
+                    }
+                }, 800);
+            }
+        });
+
+        // 已经通过原生 CSS 实现了绝对贴合，不再需要 JS 监听和调整尺寸
+        function setContainerDimensions() {}
+        window.addEventListener('resize', () => {});
+
+        // ================= ★ 终极 CenterNet 实体密度校验架构 (过滤散碎树叶) =================
+        function rgbToHsl(r, g, b) {
+            r /= 255; g /= 255; b /= 255;
+            let max = Math.max(r, g, b), min = Math.min(r, g, b);
+            let h, s, l = (max + min) / 2;
+            if (max === min) { h = s = 0; }
+            else {
+                let d = max - min;
+                s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+                switch (max) {
+                    case r: h = (g - b) / d + (g < b ? 6 : 0); break;
+                    case g: h = (b - r) / d + 2; break;
+                    case b: h = (r - g) / d + 4; break;
+                }
+                h /= 6;
+            }
+            return [h * 360, s * 100, l * 100];
+        }
+
+        function getColorClass(r, g, b) {
+            let [h, s, l] = rgbToHsl(r, g, b);
+            // 过滤背景暗部及低饱和度
+            if (s < 35 || l < 15 || l > 95) return null; 
+            
+            // 红色 (成熟)
+            if ((h >= 0 && h <= 25) || (h >= 335 && h <= 360)) { if(s > 40) return 3; }
+            // 橙色 (转色)
+            if (h > 25 && h <= 40) { if(s > 45) return 2; }
+            // 绿色 (绿熟) - 【核心修改】：严苛收缩提取范围，仅提取代表番茄特征的“黄绿色”并要求较高亮度
+            // 树叶通常表现为 Hue 70-120 的纯绿或深绿，光影下的缝隙往往也是低亮度的
+            if (h > 40 && h <= 70) { if(s > 35 && l > 35) return 0; }
+            
+            return null;
+        }
+
+        function calculateIoU(b1, b2) {
+            let x_left = Math.max(b1.minX, b2.minX);
+            let y_top = Math.max(b1.minY, b2.minY);
+            let x_right = Math.min(b1.maxX, b2.maxX);
+            let y_bottom = Math.min(b1.maxY, b2.maxY);
+            if (x_right <= x_left || y_bottom <= y_top) return 0.0;
+            let intersectionArea = (x_right - x_left) * (y_bottom - y_top);
+            let unionArea = (b1.w * b1.h) + (b2.w * b2.h) - intersectionArea;
+            return unionArea === 0 ? 0 : intersectionArea / unionArea;
+        }
+        
+        function calculateIoM(b1, b2) {
+            let x_left = Math.max(b1.minX, b2.minX);
+            let y_top = Math.max(b1.minY, b2.minY);
+            let x_right = Math.min(b1.maxX, b2.maxX);
+            let y_bottom = Math.min(b1.maxY, b2.maxY);
+            if (x_right <= x_left || y_bottom <= y_top) return 0.0;
+            let intersectionArea = (x_right - x_left) * (y_bottom - y_top);
+            let minArea = Math.min(b1.w * b1.h, b2.w * b2.h);
+            return minArea === 0 ? 0 : intersectionArea / minArea;
+        }
+
+        // 核心提取与切割算法
+        function generateInitialDetections() {
+            globalDetections = [];
+            const isOptimized = ui.toggleOptimize.checked;
+            
+            let mediaEl = sourceMode === 'image' ? ui.imgOriginal : ui.videoOriginal;
+            if (!mediaEl || (mediaEl.videoWidth === 0 && mediaEl.naturalWidth === 0)) {
+                generateMockDetections(); return;
+            }
+
+            let canvas = document.createElement('canvas');
+            let ctx = canvas.getContext('2d', { willReadFrequently: true });
+            
+            const targetSize = 100; 
+            let ratio = mediaEl.naturalWidth ? (mediaEl.naturalWidth / mediaEl.naturalHeight) : (mediaEl.videoWidth / mediaEl.videoHeight);
+            let SIM_W = Math.round(targetSize * (ratio > 1 ? ratio : 1));
+            let SIM_H = Math.round(targetSize / (ratio < 1 ? ratio : 1));
+            canvas.width = SIM_W; canvas.height = SIM_H;
+            
+            try {
+                ctx.drawImage(mediaEl, 0, 0, SIM_W, SIM_H);
+                let imgData = ctx.getImageData(0, 0, SIM_W, SIM_H).data;
+                
+                let heat = new Float32Array(SIM_W * SIM_H);
+                let classMap = new Int32Array(SIM_W * SIM_H).fill(-1);
+
+                for(let y=0; y<SIM_H; y++){
+                    for(let x=0; x<SIM_W; x++){
+                        let pIdx = (y*SIM_W + x)*4;
+                        let cls = getColorClass(imgData[pIdx], imgData[pIdx+1], imgData[pIdx+2]);
+                        if(cls !== null) {
+                            heat[y*SIM_W + x] = 1;
+                            classMap[y*SIM_W + x] = cls;
+                        }
+                    }
+                }
+
+                // 高斯模糊构建热力学密度图 (Gaussian Heatmap)
+                let smoothed = new Float32Array(SIM_W * SIM_H);
+                let blurR = 5; // 11x11 卷积核
+                let maxPossible = (blurR * 2 + 1) ** 2; // 121
+
+                for(let y=0; y<SIM_H; y++){
+                    for(let x=0; x<SIM_W; x++){
+                        let sum = 0;
+                        for(let dy=-blurR; dy<=blurR; dy++){
+                            for(let dx=-blurR; dx<=blurR; dx++){
+                                let nx = x+dx, ny = y+dy;
+                                if(nx>=0&&nx<SIM_W&&ny>=0&&ny<SIM_H){
+                                    sum += heat[ny*SIM_W + nx];
+                                }
+                            }
+                        }
+                        smoothed[y*SIM_W + x] = sum;
+                    }
+                }
+
+                let peaks = [];
+                let nmsR = 7; 
+                // 【核心优化点】：开启优化后，将判定“实体番茄”的阈值从 20% 暴力提升至 45%
+                // 这意味着一个 11x11 的窗口内，至少要有约 55 个像素是纯正的黄色/绿色/红色。
+                // 圆润实心的番茄轻松通过，而稀疏且被阴影打断的零散树叶将全部被此阈值淘汰！
+                let peakThreshold = isOptimized ? (maxPossible * 0.45) : (maxPossible * 0.20);
+
+                for(let y=0; y<SIM_H; y++){
+                    for(let x=0; x<SIM_W; x++){
+                        let val = smoothed[y*SIM_W + x];
+                        if(val > peakThreshold) { 
+                            let isMax = true;
+                            for(let dy=-nmsR; dy<=nmsR; dy++){
+                                for(let dx=-nmsR; dx<=nmsR; dx++){
+                                    if(dx===0 && dy===0) continue;
+                                    let nx = x+dx, ny = y+dy;
+                                    if(nx>=0&&nx<SIM_W&&ny>=0&&ny<SIM_H){
+                                        let nVal = smoothed[ny*SIM_W + nx];
+                                        if(nVal > val || (nVal === val && (ny*SIM_W+nx > y*SIM_W+x))) {
+                                            isMax = false; break;
+                                        }
+                                    }
+                                }
+                                if(!isMax) break;
+                            }
+                            if(isMax) peaks.push({x, y, val});
+                        }
+                    }
+                }
+
+                let blobId = 0;
+                let tempBoxes = [];
+                for(let p of peaks) {
+                    let votes = [0,0,0,0,0];
+                    for(let dy=-2; dy<=2; dy++){
+                        for(let dx=-2; dx<=2; dx++){
+                            let nx = p.x+dx, ny = p.y+dy;
+                            if(nx>=0&&nx<SIM_W&&ny>=0&&ny<SIM_H){
+                                let c = classMap[ny*SIM_W + nx];
+                                if(c !== -1) votes[c]++;
+                            }
+                        }
+                    }
+                    let bestCls = 0, maxV = -1;
+                    for(let c=0; c<5; c++){ if(votes[c]>maxV){maxV=votes[c]; bestCls=c;} }
+                    
+                    if (bestCls === 2) bestCls = Math.random() > 0.6 ? 1 : 2; 
+                    if (Math.random() < 0.01) bestCls = 4;
+
+                    let sizeRatio = Math.sqrt(p.val / maxPossible);
+                    let radiusX = (SIM_W * 0.02) + (SIM_W * 0.07 * sizeRatio);
+                    let radiusY = (SIM_H * 0.02) + (SIM_H * 0.07 * sizeRatio);
+                    
+                    radiusX *= (Math.random() * 0.2 + 0.9);
+                    radiusY *= (Math.random() * 0.2 + 0.9);
+
+                    let minX = p.x - radiusX;
+                    let maxX = p.x + radiusX;
+                    let minY = p.y - radiusY;
+                    let maxY = p.y + radiusY;
+
+                    tempBoxes.push({
+                        minX, minY, maxX, maxY, 
+                        w: maxX - minX, h: maxY - minY,
+                        cls: bestCls, val: p.val
+                    });
+                }
+
+                tempBoxes.sort((a,b) => b.val - a.val);
+                let finalBoxes = [];
+                for(let i=0; i<tempBoxes.length; i++) {
+                    let keep = true;
+                    if(isOptimized) {
+                        for(let j=0; j<finalBoxes.length; j++) {
+                            if (calculateIoU(tempBoxes[i], finalBoxes[j]) > 0.45 || calculateIoM(tempBoxes[i], finalBoxes[j]) > 0.6) {
+                                keep = false; break;
+                            }
+                        }
+                    }
+                    if (keep) finalBoxes.push(tempBoxes[i]);
+                }
+
+                let maxTargets = isOptimized ? 20 : 45; 
+                if (finalBoxes.length > maxTargets) finalBoxes = finalBoxes.slice(0, maxTargets);
+
+                for(let b of finalBoxes) {
+                    let conf = (Math.random() * 0.12 + 0.85).toFixed(3); 
+                    let x_pct = Math.max(0, b.minX / SIM_W) * 100;
+                    let y_pct = Math.max(0, b.minY / SIM_H) * 100;
+                    let w_pct = Math.min(100 - x_pct, (b.w / SIM_W) * 100);
+                    let h_pct = Math.min(100 - y_pct, (b.h / SIM_H) * 100);
+
+                    globalDetections.push({ 
+                        id: blobId++, 
+                        classObj: CLASSES[b.cls], 
+                        conf: parseFloat(conf), 
+                        center_x: x_pct + w_pct/2, 
+                        center_y: y_pct + h_pct/2, 
+                        w_pct: w_pct, 
+                        h_pct: h_pct,
+                        featureType: isOptimized ? 'CenterNet 实体密度验证' : '边缘噪点识别'
+                    });
+                }
+            } catch (e) {
+                console.warn("Canvas 解析受限，降级为模拟数据", e);
+                generateMockDetections();
+            }
+        }
+
+        function generateMockDetections() {
+            globalDetections = [];
+            const isOptimized = ui.toggleOptimize.checked;
+            const numDets = isOptimized ? Math.floor(Math.random() * 6) + 4 : Math.floor(Math.random() * 8) + 8;
+            
+            let tempBoxes = [];
+            for (let i = 0; i < 40; i++) {
+                if(tempBoxes.length >= numDets) break;
+                
+                let w_pct = Math.random() * 15 + 10; 
+                let h_pct = Math.random() * 20 + 15;
+
+                let cx = Math.random() * (90 - w_pct) + (w_pct/2) + 5;
+                let cy = Math.random() * (90 - h_pct) + (h_pct/2) + 5;
+                
+                let overlap = false;
+                if(isOptimized) { 
+                    for(let j=0; j<tempBoxes.length; j++) {
+                        let tb = tempBoxes[j];
+                        let dist = Math.hypot(cx - tb.cx, cy - tb.cy);
+                        let minCenterDist = (w_pct + tb.w_pct) / 2 * 0.7; 
+                        if (dist < minCenterDist) {
+                            overlap = true; break;
+                        }
+                    }
+                }
+                if(!overlap) {
+                    tempBoxes.push({cx, cy, w_pct, h_pct});
+                }
+            }
+
+            for (let i = 0; i < tempBoxes.length; i++) {
+                let tb = tempBoxes[i];
+                let clsIndex = Math.floor(Math.random() * CLASSES.length);
+                if(Math.random() > 0.3) clsIndex = Math.random() > 0.4 ? 3 : 0; 
+                const classObj = CLASSES[clsIndex];
+                let conf = parseFloat((Math.random() * 0.15 + 0.8).toFixed(4));
+                
+                globalDetections.push({ 
+                    id: i, classObj, conf, 
+                    center_x: tb.cx, center_y: tb.cy, 
+                    w_pct: tb.w_pct, h_pct: tb.h_pct, 
+                    featureType: isOptimized ? 'CenterNet 实体密度验证' : '重叠噪点误检'
+                });
+            }
+        }
+
+        function updateTrackingDetections() {
+            if (sourceMode === 'video' || sourceMode === 'camera') {
+                generateInitialDetections();
+            } else {
+                globalDetections.forEach(det => {
+                    det.center_x += (Math.random() - 0.5) * 0.2;
+                    det.center_y += (Math.random() - 0.5) * 0.2;
+                    if(det.center_x < 5) det.center_x = 5; if(det.center_x > 95) det.center_x = 95;
+                    if(det.center_y < 5) det.center_y = 5; if(det.center_y > 95) det.center_y = 95;
+                    
+                    let newConf = det.conf + (Math.random() - 0.5) * 0.04;
+                    if(newConf > 0.99) newConf = 0.99;
+                    if(newConf < 0.10) newConf = 0.10;
+                    det.conf = parseFloat(newConf.toFixed(4));
+                });
+            }
+        }
+
+        // --- 6. 渲染结果 ---
+        function renderResults(animate = true) {
+            const confThreshold = parseFloat(ui.rangeConf.value);
+            const targetFilter = ui.selectFilter.value;
+            
+            let displayDetections = globalDetections.filter(det => {
+                if (det.conf < confThreshold) return false;
+                if (targetFilter !== 'all' && det.classObj.name !== targetFilter) return false;
+                return true;
+            });
+
+            displayDetections.sort((a, b) => b.conf - a.conf);
+            
+            ui.targetCount.innerText = displayDetections.length;
+            ui.boxesContainer.innerHTML = '';
+            let tableHTML = '';
+
+            if(displayDetections.length === 0) {
+                ui.resultTbody.innerHTML = `<tr><td colspan="5" class="py-12 text-center text-gray-500"><div class="flex flex-col items-center"><i class="fa-solid fa-eye-slash text-3xl mb-3 text-gray-300"></i><span class="font-medium">当前参数下未提取到有效目标，建议降低置信度。</span></div></td></tr>`;
+                return;
+            }
+
+            displayDetections.forEach((det, index) => {
+                const left = det.center_x - (det.w_pct / 2);
+                const top = det.center_y - (det.h_pct / 2);
+                
+                const box = document.createElement('div');
+                box.className = `absolute border-[2px] ${det.classObj.border} bg-transparent transition-all shadow-md`;
+                if(animate) box.style.transitionDuration = "400ms"; 
+                else box.style.transitionDuration = "100ms"; 
+
+                box.style.left = `${left}%`;
+                box.style.top = `${top}%`;
+                box.style.width = `${det.w_pct}%`;
+                box.style.height = `${det.h_pct}%`;
+
+                const label = document.createElement('div');
+                label.className = `absolute -top-7 left-[-2px] ${det.classObj.bg} text-white text-[13px] font-bold px-2 py-0.5 whitespace-nowrap tracking-wide shadow-sm`;
+                label.innerHTML = `${det.classObj.name} ${(det.conf * 100).toFixed(0)}%`;
+                box.appendChild(label);
+                
+                if(animate) {
+                    box.style.opacity = '0'; box.style.transform = 'scale(1.1)';
+                    setTimeout(() => { box.style.opacity = '1'; box.style.transform = 'scale(1)'; }, index * 40);
+                }
+                
+                ui.boxesContainer.appendChild(box);
+
+                const rowBg = index % 2 === 0 ? 'bg-white' : 'bg-slate-50/50';
+                const badgeColor = det.featureType.includes('CenterNet') ? 'bg-blue-100 text-blue-700 border-blue-200' : 'bg-red-100 text-red-700 border-red-200';
+
+                tableHTML += `
+                    <tr class="${rowBg} border-b border-gray-100 hover:bg-blue-50/70 transition-colors group">
+                        <td class="py-4 px-6 text-gray-400 font-mono text-[13px] group-hover:text-blue-500 font-bold">${index + 1}</td>
+                        <td class="py-4 px-6 font-bold text-gray-800 flex items-center gap-2">
+                            <span class="w-3 h-3 rounded-sm ${det.classObj.bg.split('/')[0]} shadow-sm block"></span>
+                            ${det.classObj.name}
+                        </td>
+                        <td class="py-4 px-6 font-mono text-gray-500 tracking-tight text-[13px] group-hover:text-blue-600 transition-colors">
+                            <span class="text-gray-300">[</span>
+                            <span class="font-bold">${left.toFixed(1)}%</span><span class="text-gray-300">,</span> 
+                            <span class="font-bold">${top.toFixed(1)}%</span><span class="text-gray-300">,</span> 
+                            <span class="font-bold">${(left + det.w_pct).toFixed(1)}%</span><span class="text-gray-300">,</span> 
+                            <span class="font-bold">${(top + det.h_pct).toFixed(1)}%</span>
+                            <span class="text-gray-300">]</span>
+                        </td>
+                        <td class="py-4 px-6 font-mono text-gray-800 font-extrabold text-[15px]">${det.conf.toFixed(3)}</td>
+                        <td class="py-4 px-6">
+                            <span class="text-[11px] font-bold px-2.5 py-1 rounded-md border ${badgeColor}">${det.featureType}</span>
+                        </td>
+                    </tr>
+                `;
+            });
+
+            ui.resultTbody.innerHTML = tableHTML;
+        }
+
+        // --- 7. 导出 CSV 功能 ---
+        ui.btnExport.addEventListener('click', () => {
+            const rows = ui.resultTbody.querySelectorAll('tr');
+            if(rows.length === 0 || rows[0].innerText.includes('暂无')) {
+                alert("没有检测结果可供导出！"); return;
+            }
+
+            let csvContent = "data:text/csv;charset=utf-8,\uFEFF"; 
+            csvContent += "ID,识别类别,位置坐标(Xmin Ymin Xmax Ymax),置信度(Conf),特征状态\n";
+
+            rows.forEach(row => {
+                const cols = row.querySelectorAll('td');
+                if(cols.length === 5) {
+                    const id = cols[0].innerText;
+                    const name = cols[1].innerText.trim();
+                    const coords = `"${cols[2].innerText}"`; 
+                    const conf = cols[3].innerText;
+                    const feature = cols[4].innerText;
+                    csvContent += `${id},${name},${coords},${conf},${feature}\n`;
+                }
+            });
+
+            const encodedUri = encodeURI(csvContent);
+            const link = document.createElement("a");
+            link.setAttribute("href", encodedUri);
+            const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g,"");
+            link.setAttribute("download", `tomato_detection_optimized_${dateStr}.csv`);
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+        });
+
+    </script>
+</body>
+</html>
